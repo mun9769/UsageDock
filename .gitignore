@@ -1,0 +1,9 @@
+*
+!/.gitignore
+!/UsageDock.cs
+!/Build.cmd
+!/Install.cmd
+!/Install.ps1
+!/README.md
+!/docs/
+!/docs/*.png
