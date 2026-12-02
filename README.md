@@ -14,13 +14,13 @@
 
 ## 화면 위에 고정하기
 
-<img src="docs/widget-pinned.png" alt="Claude와 Codex의 5시간·주간 잔여 한도와 상단 조작 버튼을 보여 주는 위젯">
+<img src="docs/widget-pinned.png" alt="Claude와 Codex의 5시간·주간 잔여 한도와 상단 조작 버튼을 보여 주는 위젯" width="479">
 
 상단 **◆**는 다른 창 위에 고정된 상태입니다. 누르면 **◇**로 바뀌고 고정이 풀립니다. **×**를 누르면 트레이로 숨깁니다. 사진 속 백분율은 캡처 당시 남은 한도입니다.
 
 ## 아이콘에 마우스만 올려 확인하기
 
-<img src="docs/tray-hover.png" alt="트레이 아이콘에 마우스를 올렸을 때 열리는 Claude와 Codex 한도 요약">
+<img src="docs/tray-hover.png" alt="트레이 아이콘에 마우스를 올렸을 때 열리는 Claude와 Codex 한도 요약" width="479">
 
 사진 아래쪽은 Windows 작업표시줄입니다. **∧ 바로 오른쪽**에 있는 초록색·주황색 막대 두 개가 Usage Dock 아이콘입니다. 두 사진은 실제 바탕화면과 작업표시줄을 각각 한 번에 캡처한 것입니다.
 
