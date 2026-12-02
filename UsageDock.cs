@@ -294,13 +294,9 @@ sealed class Dock : Form {
         menu.Items.Add(item);
         Action populate = () => {
             while (item.DropDownItems.Count > 0) item.DropDownItems[0].Dispose();
-            var enabled = new ToolStripMenuItem("사용 목록에 표시") { Checked = c.Enabled };
-            enabled.Click += (s,e) => { c.Enabled = !c.Enabled; SavePrefs(); nextRefresh = DateTime.Now; LayoutChoices(); };
-            item.DropDownItems.Add(enabled);
-            item.DropDownItems.Add(new ToolStripSeparator());
             foreach (string value in c.Prompts) {
                 string prompt = value;
-                var pick = new ToolStripMenuItem(prompt.Replace("&","&&")) { Checked = prompt == c.Active };
+                var pick = new ToolStripMenuItem("전송 문구: " + prompt.Replace("&","&&")) { Checked = prompt == c.Active };
                 pick.Click += (s,e) => { c.Active = prompt; SavePrefs(); };
                 item.DropDownItems.Add(pick);
             }
@@ -322,6 +318,21 @@ sealed class Dock : Form {
         };
         item.DropDownOpening += (s,e) => populate();
         item.DropDownItems.Add("…");
+    }
+    ContextMenuStrip ServiceMenu() {
+        var menu = new ContextMenuStrip();
+        foreach (var name in new[]{"Codex","Claude"}) {
+            var item = new ToolStripMenuItem(name);
+            menu.Opening += (s,e) => item.Checked = prefs[name].Enabled;
+            item.Click += (s,e) => {
+                prefs[name].Enabled = !prefs[name].Enabled;
+                SavePrefs();
+                nextRefresh = DateTime.Now;
+                LayoutChoices();
+            };
+            menu.Items.Add(item);
+        }
+        return menu;
     }
     bool C { get { return prefs["Claude"].Enabled; } }
     bool O { get { return prefs["Codex"].Enabled; } }
@@ -455,13 +466,19 @@ sealed class Dock : Form {
         stripText.MouseClick += (s,e) => { if(e.Button==MouseButtons.Left) ToggleVisible(); };
         strip.Controls.Add(stripText);
         var menu = new ContextMenuStrip();
-        ProviderMenu(menu,"Claude"); ProviderMenu(menu,"Codex"); ContextMenuStrip=menu;
+        var services = ServiceMenu();
+        var prompts = new ToolStripMenuItem("자동 메시지 문구 설정");
+        menu.Items.Add(prompts);
+        var promptMenu = new ContextMenuStrip();
+        prompts.DropDown = promptMenu;
+        ProviderMenu(promptMenu,"Codex"); ProviderMenu(promptMenu,"Claude");
+        ContextMenuStrip=menu;
         menu.Items.Add("위젯 표시 / 숨기기", null, (s,e) => ToggleVisible());
         menu.Items.Add("새로고침", null, (s,e) => RefreshCodex());
         menu.Items.Add("항상 위 전환", null, (s,e) => TogglePin());
         stripMenu = new ToolStripMenuItem("작업표시줄 위 요약", null, (s,e) => ToggleStrip());
         menu.Items.Add(stripMenu);
-        stripText.ContextMenuStrip = menu;
+        stripText.ContextMenuStrip = services;
         codexLoginMenu = menu.Items.Add("Codex 로그인", null, (s,e) => Login(true));
         claudeLoginMenu = menu.Items.Add("Claude 로그인", null, (s,e) => Login(false));
         UpdateLoginButtons();
@@ -471,7 +488,7 @@ sealed class Dock : Form {
             StartPosition = FormStartPosition.Manual, ClientSize = new Size(221,91),
             BackColor = Color.White
         };
-        hover.ContextMenuStrip=menu;
+        hover.ContextMenuStrip=services;
         hover.Paint += (s,e) => {
             using (var border = new Pen(Color.FromArgb(196,211,206)))
                 e.Graphics.DrawRectangle(border, 0, 0, hover.Width-1, hover.Height-1);
@@ -486,7 +503,7 @@ sealed class Dock : Form {
         for (int i = 0; i < hoverValues.Length; i++)
             hoverValues[i] = HoverLabel("—", i % 2 == 0 ? 97 : 156, i < 2 ? 37 : 61,
                 i % 2 == 0 ? 47 : 53, ink, ContentAlignment.MiddleRight);
-        tray = new NotifyIcon { Icon = MakeIcon(), Visible = true, ContextMenuStrip = menu };
+        tray = new NotifyIcon { Icon = MakeIcon(), Visible = true, ContextMenuStrip = services };
         tray.MouseMove += (s,e) => {
             if (hover.Visible || hoverDue != DateTime.MaxValue) return;
             hoverAnchor = Cursor.Position;
@@ -530,7 +547,7 @@ sealed class Dock : Form {
     void TrackHover() {
         if (hoverDue == DateTime.MaxValue) return;
         var point = Cursor.Position;
-        if (ContextMenuStrip.Visible) return;
+        if (ContextMenuStrip.Visible || hover.ContextMenuStrip.Visible) return;
         if (hover.Visible && Rectangle.Union(hover.Bounds,new Rectangle(hoverAnchor.X-15,hoverAnchor.Y-15,30,30)).Contains(point)) return;
         if (Math.Abs(point.X-hoverAnchor.X) > 15 || Math.Abs(point.Y-hoverAnchor.Y) > 15) {
             HideHover();
