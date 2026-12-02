@@ -2,7 +2,7 @@
 
 **Claude Code와 Codex에 로그인하면 남은 사용량이 바로 연결됩니다.** Windows 알림 영역에 두고 아이콘에 마우스만 올려 보세요. 작업 중에도 계속 보고 싶으면 위젯을 화면 위에 고정할 수 있습니다.
 
-[Windows용 ZIP 다운로드](https://github.com/mun9769/UsageDock/releases/latest/download/UsageDock-Windows.zip)
+[Windows용 ZIP 다운로드](https://github.com/mun9769/UsageDock/raw/refs/heads/main/UsageDock-Windows.zip)
 
 ## 설치하고 로그인하기
 
