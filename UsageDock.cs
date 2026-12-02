@@ -245,11 +245,10 @@ sealed class ResetPing {
         catch (IOException) {} catch (UnauthorizedAccessException) {}
     }
 
-    internal static ResetPing For(bool openai, Func<string> prompt) {
+    internal static ResetPing For(bool openai) {
         string path = Path.Combine(Program.Root, openai ? "codex-reset.state" : "claude-reset.state");
         return new ResetPing(path, () => {
-            string message = prompt();
-            if (string.IsNullOrEmpty(message)) return;
+            const string message = "연결 확인입니다. 확인이라고만 답해 주세요.";
             var info = new ProcessStartInfo(openai ? Usage.CodexExe : Usage.ClaudeExe,
                 openai ? "exec --ephemeral --ignore-rules --ignore-user-config --skip-git-repo-check --sandbox read-only -"
                        : "-p --no-session-persistence --strict-mcp-config --tools \"\"") {
@@ -277,9 +276,7 @@ sealed class Dock : Form {
     readonly ResetPing codexPing, claudePing;
     class Choice {
         public bool Enabled { get; set; }
-        public List<string> Prompts { get; set; }
-        public string Active { get; set; }
-        public Choice() { Enabled = true; Prompts = new List<string> { "ㅇ" }; Active = "ㅇ"; }
+        public Choice() { Enabled = true; }
     }
     readonly string prefsFile = Path.Combine(Program.Root,"provider-settings.json");
     Dictionary<string,Choice> prefs = new Dictionary<string,Choice>();
@@ -287,37 +284,6 @@ sealed class Dock : Form {
         var tmp = prefsFile + ".tmp";
         File.WriteAllText(tmp,new JavaScriptSerializer().Serialize(prefs));
         if (File.Exists(prefsFile)) File.Replace(tmp,prefsFile,null); else File.Move(tmp,prefsFile);
-    }
-    void ProviderMenu(ContextMenuStrip menu, string name) {
-        var c = prefs[name];
-        var item = new ToolStripMenuItem(name);
-        menu.Items.Add(item);
-        Action populate = () => {
-            while (item.DropDownItems.Count > 0) item.DropDownItems[0].Dispose();
-            foreach (string value in c.Prompts) {
-                string prompt = value;
-                var pick = new ToolStripMenuItem("전송 문구: " + prompt.Replace("&","&&")) { Checked = prompt == c.Active };
-                pick.Click += (s,e) => { c.Active = prompt; SavePrefs(); };
-                item.DropDownItems.Add(pick);
-            }
-            item.DropDownItems.Add("프롬프트 추가…",null,(s,e) => {
-                using (var dialog = new Form { Text = name + " 초기화 시 보낼 프롬프트", ClientSize = new Size(370,130),
-                    StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, TopMost=true })
-                using (var edit = new TextBox { Multiline=true, Bounds=new Rectangle(10,10,350,72), MaxLength=2000 })
-                using (var ok = new Button { Text="추가", Bounds=new Rectangle(280,90,80,30), DialogResult=DialogResult.OK }) {
-                    dialog.Controls.Add(edit); dialog.Controls.Add(ok);
-                    if (dialog.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(edit.Text)) return;
-                    string value=edit.Text.Trim();
-                    if (!c.Prompts.Contains(value)) c.Prompts.Add(value);
-                    c.Active=value; SavePrefs();
-                }
-            });
-            item.DropDownItems.Add("선택한 프롬프트 삭제",null,(s,e) => {
-                c.Prompts.Remove(c.Active); c.Active=c.Prompts.FirstOrDefault(); SavePrefs();
-            }).Enabled = c.Active != null;
-        };
-        item.DropDownOpening += (s,e) => populate();
-        item.DropDownItems.Add("…");
     }
     ContextMenuStrip ServiceMenu() {
         var menu = new ContextMenuStrip();
@@ -434,9 +400,9 @@ sealed class Dock : Form {
             catch (ArgumentException) {}
         }
         foreach (var name in new[]{"Claude","Codex"})
-            if (!prefs.ContainsKey(name) || prefs[name]==null || prefs[name].Prompts==null) prefs[name]=new Choice();
-        codexPing=ResetPing.For(true,()=>prefs["Codex"].Active);
-        claudePing=ResetPing.For(false,()=>prefs["Claude"].Active);
+            if (!prefs.ContainsKey(name) || prefs[name]==null) prefs[name]=new Choice();
+        codexPing=ResetPing.For(true);
+        claudePing=ResetPing.For(false);
         Text = "Usage Dock";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -465,15 +431,10 @@ sealed class Dock : Form {
             Text = "Claude · 조회 대기    |    Codex · 조회 대기" };
         stripText.MouseClick += (s,e) => { if(e.Button==MouseButtons.Left) ToggleVisible(); };
         strip.Controls.Add(stripText);
-        var menu = new ContextMenuStrip();
+        var menu = ServiceMenu();
         var services = ServiceMenu();
-        var prompts = new ToolStripMenuItem("자동 메시지 문구 설정");
-        menu.Items.Add(prompts);
-        var promptMenu = new ContextMenuStrip();
-        prompts.DropDown = promptMenu;
-        ProviderMenu(promptMenu,"Codex"); ProviderMenu(promptMenu,"Claude");
-        ContextMenuStrip=menu;
-        menu.Items.Add("위젯 표시 / 숨기기", null, (s,e) => ToggleVisible());
+        ContextMenuStrip = menu;
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("새로고침", null, (s,e) => RefreshCodex());
         menu.Items.Add("항상 위 전환", null, (s,e) => TogglePin());
         stripMenu = new ToolStripMenuItem("작업표시줄 위 요약", null, (s,e) => ToggleStrip());
