@@ -469,7 +469,7 @@ sealed class Dock : Form {
         pin = ButtonAt("◆", 216, 6, 22, 20, "항상 위 켜짐", (s,e) => TogglePin());
         ButtonAt("×", 288, 6, 22, 20, "트레이로 숨기기", (s,e) => Hide());
         showStrip = !File.Exists(stripPreference) || File.ReadAllText(stripPreference) != "off";
-        stripButton = ButtonAt("▁", 240, 6, 22, 20, "작업표시줄 위 요약 전환", (s,e) => ToggleStrip());
+        stripButton = ButtonAt("▬", 240, 6, 22, 20, "작업표시줄 위 요약 전환", (s,e) => ToggleStrip());
         claudeLogin = ButtonAt("로그인", 244, 35, 57, 19, "Claude 브라우저 로그인", (s,e) => Login(false));
         codexLogin = ButtonAt("로그인", 244, 123, 57, 19, "Codex 브라우저 로그인", (s,e) => Login(true));
         strip = new TrayStrip();
