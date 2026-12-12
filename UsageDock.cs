@@ -330,7 +330,7 @@ sealed class Dock : Form {
     void AddAutoSwitch() {
         autoMessage = !File.Exists(autoFile) || File.ReadAllText(autoFile).Trim() != "off";
         var toggle = new CheckBox { Appearance=Appearance.Button, AutoCheck=true, Checked=autoMessage,
-            Bounds=new Rectangle(184,6,29,20), FlatStyle=FlatStyle.Flat, TabStop=true };
+            Bounds=new Rectangle(160,6,29,20), FlatStyle=FlatStyle.Flat, TabStop=true };
         toggle.FlatAppearance.BorderSize=0;
         Action describe=()=> {
             toggle.AccessibleName="5시간 초기화 자동 메시지 " + (autoMessage?"켜짐":"꺼짐");
@@ -381,6 +381,54 @@ sealed class Dock : Form {
         else base.WndProc(ref message);
     }
     readonly Button stripButton;
+    readonly Button moveButton;
+    readonly string spotFile = Path.Combine(Program.Root,"window-position.txt");
+    Point? savedSpot;
+    bool moveMode;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    void LoadSpot() {
+        try {
+            if (!File.Exists(spotFile)) return;
+            var fields = File.ReadAllText(spotFile).Trim().Split(' ');
+            int x, y;
+            if (fields.Length == 2 && int.TryParse(fields[0], out x) && int.TryParse(fields[1], out y)) savedSpot = new Point(x, y);
+        } catch (IOException) {} catch (UnauthorizedAccessException) {}
+    }
+    void SaveSpot() {
+        savedSpot = Location;
+        try { File.WriteAllText(spotFile, Location.X + " " + Location.Y); }
+        catch (IOException) {} catch (UnauthorizedAccessException) {}
+    }
+    void ResetSpot() {
+        savedSpot = null;
+        try { File.Delete(spotFile); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+        Place();
+    }
+    void ToggleMove() {
+        moveMode = !moveMode;
+        moveButton.ForeColor = moveMode ? teal : ink;
+        string tip = moveMode ? "창 이동 중 · 드래그해서 옮긴 뒤 누르면 위치 고정" : "창 위치 고정됨 · 누르면 마우스로 이동";
+        moveButton.AccessibleName = tip;
+        tips.SetToolTip(moveButton, tip);
+        Cursor = moveMode ? Cursors.SizeAll : Cursors.Default;
+        if (!moveMode) SaveSpot();
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e);
+        if (!moveMode || e.Button != MouseButtons.Left) return;
+        ReleaseCapture();
+        SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+    }
+    protected override void OnResizeEnd(EventArgs e) {
+        base.OnResizeEnd(e);
+        if (moveMode) SaveSpot();
+    }
+    void DisplayChanged(object sender, EventArgs e) {
+        if (!exiting && IsHandleCreated) BeginInvoke(new Action(Place));
+    }
     readonly Form strip;
     readonly Form hover;
     readonly Label[] hoverValues = new Label[4];
@@ -412,12 +460,16 @@ sealed class Dock : Form {
         ClientSize = new Size(320, 210);
         BackColor = Color.FromArgb(235, 242, 240);
         DoubleBuffered = true;
-        ButtonAt("↻", 216, 6, 22, 20, "새로고침", (s,e) => RefreshCodex());
+        ButtonAt("↻", 192, 6, 22, 20, "새로고침", (s,e) => RefreshCodex());
         AddAutoSwitch();
-        pin = ButtonAt("◆", 240, 6, 22, 20, "항상 위 켜짐", (s,e) => TogglePin());
+        moveButton = ButtonAt("✥", 264, 6, 22, 20, "창 위치 고정됨 · 누르면 마우스로 이동", (s,e) => ToggleMove());
+        moveButton.Cursor = Cursors.Default;
+        LoadSpot();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
+        pin = ButtonAt("◆", 216, 6, 22, 20, "항상 위 켜짐", (s,e) => TogglePin());
         ButtonAt("×", 288, 6, 22, 20, "트레이로 숨기기", (s,e) => Hide());
         showStrip = !File.Exists(stripPreference) || File.ReadAllText(stripPreference) != "off";
-        stripButton = ButtonAt("▁", 264, 6, 22, 20, "작업표시줄 위 요약 전환", (s,e) => ToggleStrip());
+        stripButton = ButtonAt("▁", 240, 6, 22, 20, "작업표시줄 위 요약 전환", (s,e) => ToggleStrip());
         claudeLogin = ButtonAt("로그인", 244, 35, 57, 19, "Claude 브라우저 로그인", (s,e) => Login(false));
         codexLogin = ButtonAt("로그인", 244, 123, 57, 19, "Codex 브라우저 로그인", (s,e) => Login(true));
         strip = new TrayStrip();
@@ -439,6 +491,7 @@ sealed class Dock : Form {
         menu.Items.Add("항상 위 전환", null, (s,e) => TogglePin());
         stripMenu = new ToolStripMenuItem("작업표시줄 위 요약", null, (s,e) => ToggleStrip());
         menu.Items.Add(stripMenu);
+        menu.Items.Add("창 위치 초기화", null, (s,e) => ResetSpot());
         stripText.ContextMenuStrip = services;
         codexLoginMenu = menu.Items.Add("Codex 로그인", null, (s,e) => Login(true));
         claudeLoginMenu = menu.Items.Add("Claude 로그인", null, (s,e) => Login(false));
@@ -550,7 +603,19 @@ sealed class Dock : Form {
     void Place() {
         var area = Screen.PrimaryScreen.WorkingArea;
         strip.Location = new Point(area.Right - strip.Width - 12, area.Bottom - strip.Height - 3);
-        Location = new Point(area.Right - Width - 12, area.Bottom - Height - (showStrip ? strip.Height + 9 : 9));
+        var spot = new Point(area.Right - Width - 12, area.Bottom - Height - (showStrip ? strip.Height + 9 : 9));
+        if (savedSpot.HasValue) {
+            // 저장된 위치의 모니터가 지금도 연결돼 있을 때만 복원하고, 없으면 초기 위치를 쓴다.
+            var center = new Point(savedSpot.Value.X + Width / 2, savedSpot.Value.Y + Height / 2);
+            foreach (var screen in Screen.AllScreens) {
+                if (!screen.Bounds.Contains(center)) continue;
+                var work = screen.WorkingArea;
+                spot = new Point(Math.Max(work.Left, Math.Min(savedSpot.Value.X, work.Right - Width)),
+                    Math.Max(work.Top, Math.Min(savedSpot.Value.Y, work.Bottom - Height)));
+                break;
+            }
+        }
+        Location = spot;
     }
     void ToggleStrip() {
         showStrip = !showStrip;
@@ -646,13 +711,12 @@ sealed class Dock : Form {
         base.OnFormClosing(e);
     }
     protected override void Dispose(bool disposing) {
-        if (disposing) { if (tray != null) { var icon = tray.Icon; tray.Dispose(); icon.Dispose(); } if (hover != null) hover.Dispose(); if (strip != null) strip.Dispose(); timer.Dispose(); tips.Dispose(); heading.Dispose(); body.Dispose(); small.Dispose(); }
+        if (disposing) { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged; if (tray != null) { var icon = tray.Icon; tray.Dispose(); icon.Dispose(); } if (hover != null) hover.Dispose(); if (strip != null) strip.Dispose(); timer.Dispose(); tips.Dispose(); heading.Dispose(); body.Dispose(); small.Dispose(); }
         base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
         using (var b = new Pen(Color.FromArgb(196,211,206))) e.Graphics.DrawRectangle(b,0,0,Width-1,Height-1);
-        Label(e.Graphics, hotkeyRegistered ? "새로고침  Ctrl+Alt+Shift+Q" : "새로고침 단축키 등록 실패", small, ink, 10, 4, 173);
         if (!C && !O) Label(e.Graphics,"우클릭하여 서비스 추가",body,ink,14,29,280);
         if (O) Card(e.Graphics, C ? 117 : 29, "Codex", codex, teal, codexSignedIn == false ? "로그인 필요" : refreshing ? "조회 중" : "사용량 조회 대기", codexFailed);
         if (C) Card(e.Graphics, 29, "Claude", claude, clay, claudeSignedIn == false ? "로그인 필요" : claudeFailed ? "최신 사용량 조회 실패" : "사용량 조회 대기", claudeFailed);
