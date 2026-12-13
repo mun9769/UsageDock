@@ -1,0 +1,39 @@
+name: macOS build
+
+on:
+  push:
+    paths:
+      - "mac/**"
+      - ".github/workflows/macos.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal app
+        run: bash mac/build.sh
+
+      - name: Self test
+        run: mac/build/UsageDock.app/Contents/MacOS/UsageDock --self-test
+
+      - name: Render README pictures
+        run: mac/build/UsageDock.app/Contents/MacOS/UsageDock --render-sample mac/build/shots
+
+      - name: Install, launch and uninstall
+        run: |
+          USAGEDOCK_ZIP=mac/build/UsageDock-macOS.zip bash mac/install.sh
+          sleep 12
+          pgrep -x UsageDock
+          screencapture -x mac/build/shots/desktop.png || true
+          bash mac/install.sh --uninstall
+          test ! -e "$HOME/Applications/UsageDock.app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UsageDock-macOS
+          path: |
+            mac/build/UsageDock-macOS.zip
+            mac/build/shots/*.png

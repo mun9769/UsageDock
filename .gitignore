@@ -7,3 +7,12 @@
 !/README.md
 !/docs/
 !/docs/*.png
+!/UsageDock-macOS.zip
+!/mac/
+!/mac/UsageDock.swift
+!/mac/Info.plist
+!/mac/*.sh
+!/.github/
+!/.github/workflows/
+!/.github/workflows/*.yml
+!/.gitattributes
