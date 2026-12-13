@@ -630,6 +630,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applySummary()
         showDock()
         if !demo { refresh() }
+        if demo && CommandLine.arguments.contains("--hover") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                self.panel.orderOut(nil)
+                self.showTip()
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -1099,6 +1105,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !anchor.contains(mouse) { hideHover(); return }
         if Date() < due { return }
+        showTip()
+    }
+
+    func showTip() {
+        guard let anchor = statusFrame?.insetBy(dx: -2, dy: -2) else { return }
         let size = tipPanel.frame.size
         let area = (statusItem?.button?.window?.screen ?? NSScreen.main)?.visibleFrame ?? anchor
         let x = max(area.minX + 4, min(anchor.midX - size.width / 2, area.maxX - size.width - 4))

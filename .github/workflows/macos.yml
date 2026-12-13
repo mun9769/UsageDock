@@ -29,10 +29,21 @@ jobs:
           pgrep -x UsageDock
           screencapture -x mac/build/shots/desktop.png || true
           pkill -x UsageDock
-          sleep 2
+          ls "/System/Library/Desktop Pictures" || true
+          picture="$(ls "/System/Library/Desktop Pictures"/*.heic 2>/dev/null | grep -i -E 'sonoma|ventura|monterey|big sur|sequoia' | head -1)"
+          [ -n "$picture" ] || picture="$(ls "/System/Library/Desktop Pictures"/*.heic "/System/Library/Desktop Pictures"/*.jpg 2>/dev/null | head -1)"
+          echo "wallpaper: $picture"
+          osascript -e "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"$picture\"" || true
+          sleep 3
           open "$HOME/Applications/UsageDock.app" --args --demo
           sleep 6
           screencapture -x mac/build/shots/demo.png || true
+          pkill -x UsageDock
+          sleep 2
+          open "$HOME/Applications/UsageDock.app" --args --demo --hover
+          sleep 6
+          screencapture -x mac/build/shots/demo-hover.png || true
+          pkill -x UsageDock
           bash mac/install.sh --uninstall
           test ! -e "$HOME/Applications/UsageDock.app"
 
