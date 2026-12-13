@@ -28,6 +28,11 @@ jobs:
           sleep 12
           pgrep -x UsageDock
           screencapture -x mac/build/shots/desktop.png || true
+          pkill -x UsageDock
+          sleep 2
+          open "$HOME/Applications/UsageDock.app" --args --demo
+          sleep 6
+          screencapture -x mac/build/shots/demo.png || true
           bash mac/install.sh --uninstall
           test ! -e "$HOME/Applications/UsageDock.app"
 

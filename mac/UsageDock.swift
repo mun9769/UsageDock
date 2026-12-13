@@ -593,6 +593,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var autoMessage = true, showSummary = true, pinned = true, moveMode = false
     var savedTopLeft: NSPoint?
     var placing = false
+    var demo = false
     lazy var codexPing = ResetPing(codex: true)
     lazy var claudePing = ResetPing(codex: false)
 
@@ -624,10 +625,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(panelMoved),
                                                name: NSWindow.didMoveNotification, object: panel)
+        if demo { loadSample() }
         layoutChoices()
         applySummary()
         showDock()
-        refresh()
+        if !demo { refresh() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -957,6 +959,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: 조회
 
     @objc func tick() {
+        if demo { updateStatus(); return }
         let now = Int64(Date().timeIntervalSince1970)
         codexPing.tick(signedIn: autoMessage && useCodex ? codexSignedIn : false, meter: codex?.short, now: now)
         claudePing.tick(signedIn: autoMessage && useClaude ? claudeSignedIn : false, meter: claude?.short, now: now)
@@ -1106,8 +1109,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: CI용 그림
 
-    func renderSample(to directory: String) -> Bool {
-        buildWidget()
+    func loadSample() {
+        nextRefresh = .distantFuture
         let now = Int64(Date().timeIntervalSince1970)
         claudeSignedIn = true
         codexSignedIn = true
@@ -1115,6 +1118,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           week: Meter(used: 19, reset: now + 3 * 86400 + 5 * 3600 + 30))
         codex = Snapshot(short: Meter(used: 8, reset: now + 4 * 3600 + 7 * 60 + 30),
                          week: Meter(used: 52.5, reset: now + 5 * 86400 + 2 * 3600 + 30), plan: "plus")
+    }
+
+    func renderSample(to directory: String) -> Bool {
+        buildWidget()
+        loadSample()
         layoutChoices()
         dockView.setFrameSize(dockSize)
         hoverView.setFrameSize(tipPanel.frame.size)
@@ -1178,6 +1186,7 @@ let controller = App()
 if let index = arguments.firstIndex(of: "--render-sample"), index + 1 < arguments.count {
     exit(controller.renderSample(to: arguments[index + 1]) ? 0 : 1)
 }
+controller.demo = arguments.contains("--demo")
 application.setActivationPolicy(.accessory)
 application.delegate = controller
 application.run()
