@@ -74,6 +74,7 @@ struct Meter {
 struct Snapshot {
     var short: Meter?
     var week: Meter?
+    var fable: Meter?
     var plan = ""
     var updated = Date()
     var hasData: Bool { short != nil || week != nil }
@@ -114,7 +115,20 @@ enum Parse {
         var snapshot = Snapshot()
         snapshot.short = claudeWindow(dict(data?["five_hour"]))
         snapshot.week = claudeWindow(dict(data?["seven_day"]))
+        snapshot.fable = claudeFable(data?["limits"] as? [Any])
         return snapshot.hasData ? snapshot : nil
+    }
+    /// Fable 주간 한도는 limits 배열에 scope_key가 "fable"인 항목으로 들어온다.
+    static func claudeFable(_ limits: [Any]?) -> Meter? {
+        for item in limits ?? [] {
+            guard let limit = dict(item) else { continue }
+            let key = (limit["scope_key"] as? String ?? "").lowercased()
+            let model = (dict(dict(limit["scope"])?["model"])?["display_name"] as? String ?? "").lowercased()
+            guard key == "fable" || model == "fable" else { continue }
+            guard let used = number(limit["percent_precise"]) ?? number(limit["percent"]) else { return nil }
+            return Meter(used: used, reset: (limit["resets_at"] as? String).flatMap(epochSeconds) ?? 0)
+        }
+        return nil
     }
     static func claudeWindow(_ window: [String: Any]?) -> Meter? {
         guard let used = number(window?["utilization"]) else { return nil }
@@ -490,21 +504,26 @@ final class DockView: NSView {
         Draw.text("Usage Dock", Fonts.small, Palette.muted, 12, 8, 120)
         if !app.useClaude && !app.useCodex { Draw.text("우클릭하여 서비스 추가", Fonts.body, Palette.ink, 14, 32, 280) }
         if app.useClaude {
-            card(29, "Claude", app.claude, Palette.clay, app.waitingText(codex: false), app.claudeFailed)
+            card(29, "Claude", app.claude, Palette.clay, app.waitingText(codex: false), app.claudeFailed, fable: app.showFable)
         }
         if app.useCodex {
             card(app.useClaude ? 117 : 29, "Codex", app.codex, Palette.teal, app.waitingText(codex: true), app.codexFailed)
         }
     }
-    private func card(_ y: CGFloat, _ name: String, _ data: Snapshot?, _ accent: NSColor, _ waiting: String, _ failed: Bool) {
+    private func card(_ y: CGFloat, _ name: String, _ data: Snapshot?, _ accent: NSColor, _ waiting: String, _ failed: Bool,
+                      fable: Bool = false) {
         Draw.fill(NSRect(x: 8, y: y, width: 304, height: 82), .white, radius: 5)
         Draw.fill(NSRect(x: 8, y: y + 6, width: 3, height: 18), accent)
         let plan = data.map { $0.plan.isEmpty ? "" : " · " + $0.plan } ?? ""
-        Draw.text(name + plan, Fonts.heading, Palette.ink, 18, y + 4, 218)
+        Draw.text(name + plan, Fonts.heading, Palette.ink, 18, y + 4, fable ? 96 : 218)
         meter(y + 26, "5시간", data?.short, accent)
         meter(y + 45, "주간", data?.week, accent)
         let status = data.map { "갱신 " + App.stamp.string(from: $0.updated) + (failed ? " · 최근 저장값" : "") } ?? waiting
-        Draw.text(status, Fonts.small, Palette.muted, 18, y + 63, 280)
+        guard fable else { Draw.text(status, Fonts.small, Palette.muted, 18, y + 63, 280); return }
+        // 카드 높이를 늘리지 않도록 갱신 시각은 제목 줄 오른쪽으로 올리고, 아래 줄에 Fable 한도를 그린다.
+        meter(y + 64, "Fable", data?.fable, accent)
+        let right: CGFloat = app?.claudeLogin.isHidden == false ? 238 : 304
+        Draw.text(status, Fonts.small, Palette.muted, 116, y + 7, right - 116, align: .right)
     }
     private func meter(_ y: CGFloat, _ label: String, _ meter: Meter?, _ accent: NSColor) {
         Draw.text(label, Fonts.small, Palette.ink, 18, y, 50)
@@ -525,10 +544,11 @@ final class HoverView: NSView {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         NSColor.white.setFill(); shape.fill()
         Palette.border.setStroke(); shape.stroke()
-        Draw.fill(NSRect(x: 12, y: 31, width: 197, height: 1), Palette.rule)
+        Draw.fill(NSRect(x: 12, y: 31, width: bounds.width - 24, height: 1), Palette.rule)
         Draw.text("남은 한도", Fonts.small, Palette.muted, 12, 10, 83)
         Draw.text("5시간", Fonts.small, Palette.muted, 97, 10, 47, align: .right)
         Draw.text("주간", Fonts.small, Palette.muted, 156, 10, 53, align: .right)
+        if app.showFable { Draw.text("Fable", Fonts.small, Palette.muted, 213, 10, 46, align: .right) }
         var y: CGFloat = 40
         let rows: [(String, Snapshot?, NSColor, Bool)] = [("Claude", app.claude, Palette.clay, app.useClaude),
                                                            ("Codex", app.codex, Palette.teal, app.useCodex)]
@@ -536,6 +556,9 @@ final class HoverView: NSView {
             Draw.text(name, Fonts.name, color, 12, y, 83)
             Draw.text(data?.short?.remaining ?? "—", Fonts.value, Palette.ink, 97, y, 47, align: .right)
             Draw.text(data?.week?.remaining ?? "—", Fonts.value, Palette.ink, 156, y, 53, align: .right)
+            if name == "Claude" && app.showFable {
+                Draw.text(data?.fable?.remaining ?? "—", Fonts.value, Palette.ink, 213, y, 46, align: .right)
+            }
             y += 24
         }
     }
@@ -589,7 +612,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var refreshing = false, exiting = false
     var nextRefresh = Date()
     var loginWatchUntil = Date.distantPast
-    var useClaude = true, useCodex = true
+    var useClaude = true, useCodex = true, useFable = true
+    var showFable: Bool { useClaude && useFable }
     var autoMessage = true, showSummary = true, pinned = true, moveMode = false
     var savedTopLeft: NSPoint?
     var placing = false
@@ -600,7 +624,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var autoSwitch: SwitchView!
     var pinButton: FlatButton!, summaryButton: FlatButton!, moveButton: FlatButton!
     var claudeLogin: FlatButton!, codexLogin: FlatButton!
-    var serviceItems: [(NSMenuItem, Bool)] = []
+    var serviceItems: [(NSMenuItem, String)] = []
     var summaryItem: NSMenuItem!, pinItem: NSMenuItem!, visibilityItem: NSMenuItem!
     var claudeLoginItem: NSMenuItem!, codexLoginItem: NSMenuItem!
     var statusMenu: NSMenu!
@@ -647,6 +671,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let prefs = jsonObject(try? Data(contentsOf: Store.url("provider-settings.json"))) {
             useClaude = prefs["Claude"] as? Bool ?? true
             useCodex = prefs["Codex"] as? Bool ?? true
+            useFable = prefs["Fable"] as? Bool ?? true
         }
         autoMessage = Store.read("auto-message.txt") != "off"
         showSummary = Store.read("menubar-summary.txt") != "off"
@@ -725,6 +750,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                               owner: hoverTracker, userInfo: nil))
         statusMenu = NSMenu()
+        statusMenu.autoenablesItems = false
         statusMenu.delegate = self
         addServiceItems(to: statusMenu)
         statusMenu.addItem(.separator())
@@ -745,15 +771,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func addServiceItems(to menu: NSMenu) {
-        for (name, isCodex) in [("Codex", true), ("Claude", false)] {
-            let item = ClosureItem(name) { [weak self] in self?.toggleService(codex: isCodex) }
-            serviceItems.append((item, isCodex))
+        for (key, title) in [("Codex", "Codex"), ("Claude", "Claude"), ("Fable", "Claude Fable 사용량")] {
+            let item = ClosureItem(title) { [weak self] in self?.toggleService(key) }
+            serviceItems.append((item, key))
             menu.addItem(item)
         }
     }
 
     func makeMainMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.delegate = self
         addServiceItems(to: menu)
         menu.addItem(.separator())
@@ -772,7 +799,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        for (item, isCodex) in serviceItems { item.state = (isCodex ? useCodex : useClaude) ? .on : .off }
+        for (item, key) in serviceItems {
+            item.state = (key == "Codex" ? useCodex : key == "Claude" ? useClaude : useFable) ? .on : .off
+            if key == "Fable" { item.isEnabled = useClaude }
+        }
         summaryItem?.state = showSummary ? .on : .off
         pinItem?.state = pinned ? .on : .off
         claudeLoginItem?.isHidden = !(useClaude && claudeSignedIn != true)
@@ -799,7 +829,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func layoutChoices() {
         codexLogin.frame.origin.y = useClaude ? 123 : 35
-        tipPanel.setContentSize(NSSize(width: 221, height: CGFloat(max(54, 43 + 24 * serviceCount))))
+        tipPanel.setContentSize(NSSize(width: showFable ? 271 : 221, height: CGFloat(max(54, 43 + 24 * serviceCount))))
         place()
         updateLoginButtons()
         updateStatus()
@@ -897,9 +927,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoSwitch.setAccessibilityRole(.checkBox)
     }
 
-    func toggleService(codex isCodex: Bool) {
-        if isCodex { useCodex.toggle() } else { useClaude.toggle() }
-        if let data = try? JSONSerialization.data(withJSONObject: ["Claude": useClaude, "Codex": useCodex]) {
+    func toggleService(_ key: String) {
+        switch key {
+        case "Codex": useCodex.toggle()
+        case "Claude": useClaude.toggle()
+        default: useFable.toggle()
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: ["Claude": useClaude, "Codex": useCodex, "Fable": useFable]) {
             try? data.write(to: Store.url("provider-settings.json"), options: .atomic)
         }
         nextRefresh = Date()
@@ -1051,7 +1085,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (snapshot?.short?.remaining ?? "—") + "/" + (snapshot?.week?.remaining ?? "—")
         }
         var parts: [String] = []
-        if useClaude { parts.append("Claude " + pair(claude)) }
+        if useClaude { parts.append("Claude " + pair(claude) + (showFable ? " Fable " + (claude?.fable?.remaining ?? "—") : "")) }
         if useCodex { parts.append("Codex " + pair(codex)) }
         return parts.joined(separator: "  ")
     }
@@ -1126,7 +1160,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         claudeSignedIn = true
         codexSignedIn = true
         claude = Snapshot(short: Meter(used: 37, reset: now + 2 * 3600 + 14 * 60 + 30),
-                          week: Meter(used: 19, reset: now + 3 * 86400 + 5 * 3600 + 30))
+                          week: Meter(used: 19, reset: now + 3 * 86400 + 5 * 3600 + 30),
+                          fable: Meter(used: 41, reset: now + 3 * 86400 + 5 * 3600 + 30))
         codex = Snapshot(short: Meter(used: 8, reset: now + 4 * 3600 + 7 * 60 + 30),
                          week: Meter(used: 52.5, reset: now + 5 * 86400 + 2 * 3600 + 30), plan: "plus")
     }
@@ -1177,6 +1212,11 @@ func selfTest() -> Bool {
     check(claude?.short?.remaining == "80%", "Claude 5시간 잔여")
     check(claude?.short?.reset == 1_756_728_000, "Claude 초기화 시각(마이크로초)")
     check(claude?.week?.reset == 1_757_030_400, "Claude 초기화 시각(Z)")
+    check(claude?.fable == nil, "Fable 한도가 없으면 비움")
+    let fableJSON = #"{"five_hour":{"utilization":10,"resets_at":"2025-09-01T12:00:00Z"},"limits":[{"kind":"weekly_all","percent":55,"scope":null},{"kind":"weekly_scoped","percent":86,"percent_precise":85.8,"resets_at":"2025-09-05T00:00:00+00:00","scope":{"model":{"id":null,"display_name":"Fable"}},"scope_key":"fable"}]}"#
+    let fable = Parse.claude(jsonObject(Data(fableJSON.utf8)))
+    check(fable?.fable?.remaining == "14.2%", "Claude Fable 잔여")
+    check(fable?.fable?.reset == 1_757_030_400, "Claude Fable 초기화 시각")
     check(Parse.claude(jsonObject(Data("{}".utf8))) == nil, "빈 응답은 실패")
     let now = Date(timeIntervalSince1970: 1_000_000)
     check(Meter(used: 0, reset: 1_000_000 + 2 * 3600 + 14 * 60 + 30).countdown(now: now) == "2시간 14분 후 초기화", "시간 표시")

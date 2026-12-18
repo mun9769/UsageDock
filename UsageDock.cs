@@ -58,6 +58,7 @@ class Meter {
 class Snapshot {
     public Meter Short { get; set; }
     public Meter Week { get; set; }
+    public Meter Fable { get; set; }
     public string Plan { get; set; }
     public DateTime Updated { get; set; }
     internal bool HasData { get { return Short != null || Week != null; } }
@@ -167,10 +168,29 @@ static class Usage {
             var data = Obj(json.DeserializeObject(reader.ReadToEnd()));
             var result = new Snapshot { Updated = DateTime.Now,
                 Short = ParseClaudeLive(Obj(Get(data,"five_hour"))),
-                Week = ParseClaudeLive(Obj(Get(data,"seven_day"))) };
+                Week = ParseClaudeLive(Obj(Get(data,"seven_day"))),
+                Fable = ParseClaudeFable(Get(data,"limits") as System.Collections.IEnumerable) };
             if (!result.HasData) throw new InvalidOperationException("Claude returned no usage windows");
             return result;
         }
+    }
+    // Fable 주간 한도는 limits 배열에 scope_key가 "fable"인 항목으로 들어온다.
+    static Meter ParseClaudeFable(System.Collections.IEnumerable limits) {
+        if (limits == null) return null;
+        foreach (var item in limits) {
+            var limit = Obj(item);
+            var model = Obj(Get(Obj(Get(limit,"scope")),"model"));
+            bool fable = string.Equals(Convert.ToString(Get(limit,"scope_key")),"fable",StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Convert.ToString(Get(model,"display_name")),"Fable",StringComparison.OrdinalIgnoreCase);
+            if (!fable) continue;
+            var used = Get(limit,"percent_precise") ?? Get(limit,"percent");
+            if (used == null) return null;
+            DateTimeOffset reset;
+            var hasReset = DateTimeOffset.TryParse(Convert.ToString(Get(limit,"resets_at")), out reset);
+            return new Meter { Left = Math.Max(0, Math.Min(100, 100 - Convert.ToDouble(used))),
+                Reset = hasReset ? reset.ToUnixTimeSeconds() : 0 };
+        }
+        return null;
     }
     static Meter ParseClaudeLive(Dictionary<string,object> window) {
         var used = Get(window,"utilization");
@@ -287,9 +307,9 @@ sealed class Dock : Form {
     }
     ContextMenuStrip ServiceMenu() {
         var menu = new ContextMenuStrip();
-        foreach (var name in new[]{"Codex","Claude"}) {
-            var item = new ToolStripMenuItem(name);
-            menu.Opening += (s,e) => item.Checked = prefs[name].Enabled;
+        foreach (var name in new[]{"Codex","Claude","Fable"}) {
+            var item = new ToolStripMenuItem(name == "Fable" ? "Claude Fable 사용량" : name);
+            menu.Opening += (s,e) => { item.Checked = prefs[name].Enabled; item.Enabled = name != "Fable" || C; };
             item.Click += (s,e) => {
                 prefs[name].Enabled = !prefs[name].Enabled;
                 SavePrefs();
@@ -302,17 +322,19 @@ sealed class Dock : Form {
     }
     bool C { get { return prefs["Claude"].Enabled; } }
     bool O { get { return prefs["Codex"].Enabled; } }
+    bool F { get { return C && prefs["Fable"].Enabled; } }
     void LayoutChoices() {
         int count=(C?1:0)+(O?1:0);
         ClientSize=new Size(320,Math.Max(62,34+88*count));
         codexLogin.Top=C?123:35;
-        hover.ClientSize=new Size(221,Math.Max(54,43+24*count));
+        hover.ClientSize=new Size(F?271:221,Math.Max(54,43+24*count));
         foreach(Control label in hover.Controls) {
             if(label.Tag == null) continue;
             bool second=(int)label.Tag==2;
             label.Visible=second?O:C;
             label.Top=second && C?61:37;
         }
+        fableHead.Visible=F; fableValue.Visible=F;
         Place(); UpdateLoginButtons(); UpdateTray(); Invalidate();
     }
     readonly Color ink = Color.FromArgb(30, 43, 48), muted = Color.FromArgb(87, 108, 114);
@@ -432,6 +454,7 @@ sealed class Dock : Form {
     readonly Form strip;
     readonly Form hover;
     readonly Label[] hoverValues = new Label[4];
+    readonly Label fableHead, fableValue;
     Point hoverAnchor;
     DateTime hoverDue = DateTime.MaxValue;
     readonly Label stripText;
@@ -447,7 +470,7 @@ sealed class Dock : Form {
             try { prefs=new JavaScriptSerializer().Deserialize<Dictionary<string,Choice>>(File.ReadAllText(prefsFile)) ?? prefs; }
             catch (ArgumentException) {}
         }
-        foreach (var name in new[]{"Claude","Codex"})
+        foreach (var name in new[]{"Claude","Codex","Fable"})
             if (!prefs.ContainsKey(name) || prefs[name]==null) prefs[name]=new Choice();
         codexPing=ResetPing.For(true);
         claudePing=ResetPing.For(false);
@@ -507,7 +530,7 @@ sealed class Dock : Form {
             using (var border = new Pen(Color.FromArgb(196,211,206)))
                 e.Graphics.DrawRectangle(border, 0, 0, hover.Width-1, hover.Height-1);
             using (var rule = new Pen(Color.FromArgb(220,231,228)))
-                e.Graphics.DrawLine(rule, 12, 31, 209, 31);
+                e.Graphics.DrawLine(rule, 12, 31, hover.Width-12, 31);
         };
         HoverLabel("남은 한도", 12, 7, 83, muted, ContentAlignment.MiddleLeft);
         HoverLabel("5시간", 97, 7, 47, muted, ContentAlignment.MiddleRight);
@@ -517,6 +540,8 @@ sealed class Dock : Form {
         for (int i = 0; i < hoverValues.Length; i++)
             hoverValues[i] = HoverLabel("—", i % 2 == 0 ? 97 : 156, i < 2 ? 37 : 61,
                 i % 2 == 0 ? 47 : 53, ink, ContentAlignment.MiddleRight);
+        fableHead = HoverLabel("Fable", 213, 7, 46, muted, ContentAlignment.MiddleRight);
+        fableValue = HoverLabel("—", 213, 37, 46, ink, ContentAlignment.MiddleRight);
         tray = new NotifyIcon { Icon = MakeIcon(), Visible = true, ContextMenuStrip = services };
         tray.MouseMove += (s,e) => {
             if (hover.Visible || hoverDue != DateTime.MaxValue) return;
@@ -534,6 +559,8 @@ sealed class Dock : Form {
             if (claudeSignedIn == true) {
                 var cached = Usage.Claude();
                 if (cached != null && (claude == null || cached.Updated > claude.Updated)) {
+                    // 상태줄 캐시에는 Fable 한도가 없으므로 마지막 실시간 조회 값을 이어받는다.
+                    if (claude != null) cached.Fable = claude.Fable;
                     claude = cached;
                     claudeFailed = true;
                 }
@@ -695,11 +722,16 @@ sealed class Dock : Form {
     }
     string Summary(Snapshot value) {
         if (value == null) return "대기 중";
-        return "5h " + (value.Short == null ? "—" : value.Short.Remaining) + " · 주간 " + (value.Week == null ? "—" : value.Week.Remaining);
+        return "5h " + (value.Short == null ? "—" : value.Short.Remaining) + " · 주간 " + (value.Week == null ? "—" : value.Week.Remaining)
+            + (value == claude && F ? " · Fable " + (value.Fable == null ? "—" : value.Fable.Remaining) : "");
     }
     void UpdateTray() {
         stripText.Text = string.Join("   |   ",new[]{C?"Claude "+Summary(claude):null,O?"Codex "+Summary(codex):null}.Where(x=>x!=null));
         if(!C && !O) stripText.Text="우클릭하여 서비스 추가";
+        // 요약 막대는 글자가 잘리지 않도록 폭만 늘리고, 높이는 그대로 둔다.
+        int stripWidth=Math.Max(320,TextRenderer.MeasureText(stripText.Text,small).Width+28);
+        if(strip.ClientSize.Width!=stripWidth) { strip.ClientSize=new Size(stripWidth,24); Place(); }
+        fableValue.Text = claude == null || claude.Fable == null ? "—" : claude.Fable.Remaining;
         var meters = new[] { claude == null ? null : claude.Short, claude == null ? null : claude.Week,
             codex == null ? null : codex.Short, codex == null ? null : codex.Week };
         for (int i = 0; i < meters.Length; i++)
@@ -718,18 +750,23 @@ sealed class Dock : Form {
         base.OnPaint(e);
         using (var b = new Pen(Color.FromArgb(196,211,206))) e.Graphics.DrawRectangle(b,0,0,Width-1,Height-1);
         if (!C && !O) Label(e.Graphics,"우클릭하여 서비스 추가",body,ink,14,29,280);
-        if (O) Card(e.Graphics, C ? 117 : 29, "Codex", codex, teal, codexSignedIn == false ? "로그인 필요" : refreshing ? "조회 중" : "사용량 조회 대기", codexFailed);
-        if (C) Card(e.Graphics, 29, "Claude", claude, clay, claudeSignedIn == false ? "로그인 필요" : claudeFailed ? "최신 사용량 조회 실패" : "사용량 조회 대기", claudeFailed);
+        if (O) Card(e.Graphics, C ? 117 : 29, "Codex", codex, teal, codexSignedIn == false ? "로그인 필요" : refreshing ? "조회 중" : "사용량 조회 대기", codexFailed, false);
+        if (C) Card(e.Graphics, 29, "Claude", claude, clay, claudeSignedIn == false ? "로그인 필요" : claudeFailed ? "최신 사용량 조회 실패" : "사용량 조회 대기", claudeFailed, F);
     }
-    void Card(Graphics g, int y, string name, Snapshot data, Color accent, string waiting, bool failed) {
+    void Card(Graphics g, int y, string name, Snapshot data, Color accent, string waiting, bool failed, bool fable) {
         using (var b = new SolidBrush(Color.White)) g.FillRectangle(b, 8, y, 304, 82);
         using (var b = new SolidBrush(accent)) g.FillRectangle(b, 8, y+6, 3, 18);
         var plan = data == null || string.IsNullOrWhiteSpace(data.Plan) ? "" : " · " + data.Plan;
-        Label(g, name + plan, heading, ink, 18, y+1, 218);
+        Label(g, name + plan, heading, ink, 18, y+1, fable ? 96 : 218);
         DrawMeter(g, y+23, "5시간", data == null ? null : data.Short, accent);
         DrawMeter(g, y+42, "주간", data == null ? null : data.Week, accent);
         string status = data == null ? waiting : "갱신 " + data.Updated.ToString("M/d HH:mm") + (failed ? " · 최근 저장값" : "");
-        Label(g, status, small, muted, 18, y+59, 280);
+        if (!fable) { Label(g, status, small, muted, 18, y+59, 280); return; }
+        // 카드 높이를 늘리지 않도록 갱신 시각은 제목 줄 오른쪽으로 올리고, 아래 줄에 Fable 한도를 그린다.
+        DrawMeter(g, y+61, "Fable", data == null ? null : data.Fable, accent);
+        int right = claudeLogin.Visible ? claudeLogin.Left - 6 : 302;
+        TextRenderer.DrawText(g, status, small, new Rectangle(116, y+6, right-116, 18), muted,
+            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Right);
     }
     void DrawMeter(Graphics g, int y, string label, Meter meter, Color accent) {
         Label(g, label, small, ink,18,y,50);
